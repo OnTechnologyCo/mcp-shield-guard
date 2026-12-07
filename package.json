@@ -1,0 +1,35 @@
+{
+  "name": "@ontechnologyco/mcp-shield-guard",
+  "version": "1.0.0",
+  "description": "Zero-dependency local MCP security & token-budget firewall server: detects MCP tool poisoning, audits mcp.json configs, calculates O(N^2) tool-schema token cost, and redacts secrets/PII.",
+  "type": "module",
+  "main": "src/server.js",
+  "bin": {
+    "mcp-shield-guard": "src/server.js"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/server.test.js"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "ai-security",
+    "tool-poisoning",
+    "prompt-injection",
+    "token-budget",
+    "pii-redaction",
+    "owasp-mcp"
+  ],
+  "author": "OnTechnologyCo",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OnTechnologyCo/mcp-shield-guard.git"
+  },
+  "homepage": "https://ontechnologyco.github.io/mcp-shield-guard/"
+}
