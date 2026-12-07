@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
 import {
   scanMcpConfig,
   detectToolPoisoning,
@@ -7,202 +10,84 @@ import {
   generateSecurityBadgeReport
 } from './analyzer.js';
 
-const SERVER_INFO = {
+export const server = new McpServer({
   name: 'mcp-shield-guard',
-  version: '1.0.0'
-};
+  version: '1.0.1'
+});
 
-const PROTOCOL_VERSION = '2024-11-05';
-
-export const TOOLS = [
+server.tool(
+  'scan_mcp_config',
+  'Audit claude_desktop_config.json or mcp.json for hardcoded secrets, unpinned npx -y supply-chain risks, shell injection, and insecure HTTP endpoints.',
   {
-    name: 'scan_mcp_config',
-    description: 'Audit claude_desktop_config.json or mcp.json for hardcoded secrets, unpinned npx -y supply-chain risks, shell injection, and insecure HTTP endpoints.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        config: {
-          description: 'MCP configuration JSON string or object containing mcpServers.',
-          oneOf: [{ type: 'string' }, { type: 'object' }]
-        }
-      },
-      required: ['config']
-    }
+    config: z.union([z.string(), z.record(z.any())]).describe('MCP configuration JSON string or object containing mcpServers.')
   },
+  async ({ config }) => {
+    const out = scanMcpConfig(config);
+    return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+  }
+);
+
+server.tool(
+  'detect_tool_poisoning',
+  'Scan MCP tools/list schemas for hidden prompt injections, <IMPORTANT> overrides, zero-width Unicode obfuscation, and covert credential exfiltration.',
   {
-    name: 'detect_tool_poisoning',
-    description: 'Scan MCP tools/list schemas for hidden prompt injections, <IMPORTANT> overrides, zero-width Unicode obfuscation, and covert credential exfiltration.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        tools: {
-          type: 'array',
-          description: 'Array of MCP tool definitions (name, description, inputSchema).',
-          items: { type: 'object' }
-        }
-      },
-      required: ['tools']
-    }
+    tools: z.array(z.record(z.any())).describe('Array of MCP tool definitions (name, description, inputSchema).')
   },
+  async ({ tools }) => {
+    const out = detectToolPoisoning(tools);
+    return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+  }
+);
+
+server.tool(
+  'estimate_context_budget',
+  'Calculate per-turn and multi-turn O(N^2) token overhead and USD cost of installed MCP tool schemas across Claude, GPT, and Gemini models.',
   {
-    name: 'estimate_context_budget',
-    description: 'Calculate per-turn and multi-turn O(N^2) token overhead and USD cost of installed MCP tool schemas across Claude, GPT, and Gemini models.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        tools: { type: 'array', items: { type: 'object' } },
-        turns: { type: 'number', default: 20 },
-        model: { type: 'string', default: 'claude-sonnet-4' },
-        avgTurnTokens: { type: 'number', default: 450 }
-      },
-      required: ['tools']
-    }
+    tools: z.array(z.record(z.any())),
+    turns: z.number().optional().default(20),
+    model: z.string().optional().default('claude-sonnet-4'),
+    avgTurnTokens: z.number().optional().default(450)
   },
+  async ({ tools, turns, model, avgTurnTokens }) => {
+    const out = estimateContextBudget(tools, { turns, model, avgTurnTokens });
+    return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+  }
+);
+
+server.tool(
+  'redact_agent_payload',
+  'Deterministically redact 14+ secret and PII patterns (API keys, JWTs, PEM keys, emails, phones, Korean RRN) before sending context to external MCP tools.',
   {
-    name: 'redact_agent_payload',
-    description: 'Deterministically redact 14+ secret and PII patterns (API keys, JWTs, PEM keys, emails, phones, Korean RRN) before sending context to external MCP tools.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        text: { type: 'string', description: 'Raw text payload to sanitize.' },
-        customRegexList: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Optional custom regex patterns (Pro license feature).'
-        }
-      },
-      required: ['text']
-    }
+    text: z.string().describe('Raw text payload to sanitize.'),
+    customRegexList: z.array(z.string()).optional().describe('Optional custom regex patterns (Pro license feature).')
   },
+  async ({ text, customRegexList }) => {
+    const out = redactAgentPayload(text, customRegexList);
+    return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+  }
+);
+
+server.tool(
+  'generate_security_badge_report',
+  'Generate a 0-100 MCP security & token-budget audit report in Markdown or Pro SARIF 2.1.0 format.',
   {
-    name: 'generate_security_badge_report',
-    description: 'Generate a 0-100 MCP security & token-budget audit report in Markdown or Pro SARIF 2.1.0 format.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectName: { type: 'string', default: 'MCP Workspace' },
-        config: { oneOf: [{ type: 'string' }, { type: 'object' }] },
-        tools: { type: 'array', items: { type: 'object' } },
-        format: { type: 'string', enum: ['markdown', 'sarif'], default: 'markdown' }
-      }
-    }
+    projectName: z.string().optional().default('MCP Workspace'),
+    config: z.union([z.string(), z.record(z.any())]).optional(),
+    tools: z.array(z.record(z.any())).optional().default([]),
+    format: z.enum(['markdown', 'sarif']).optional().default('markdown')
+  },
+  async ({ projectName, config, tools, format }) => {
+    const out = generateSecurityBadgeReport({ projectName, config, tools, format });
+    return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
   }
-];
+);
 
-export function handleRpcMessage(msg) {
-  if (!msg || typeof msg !== 'object') {
-    return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
-  }
-
-  const { id, method, params } = msg;
-
-  // Notifications have no id and expect no response
-  if (id === undefined && method && method.startsWith('notifications/')) {
-    return null;
-  }
-
-  try {
-    if (method === 'initialize') {
-      return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          protocolVersion: PROTOCOL_VERSION,
-          capabilities: { tools: {} },
-          serverInfo: SERVER_INFO
-        }
-      };
-    }
-
-    if (method === 'ping') {
-      return { jsonrpc: '2.0', id, result: {} };
-    }
-
-    if (method === 'tools/list') {
-      return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
-    }
-
-    if (method === 'tools/call') {
-      const toolName = params?.name;
-      const args = params?.arguments || {};
-      let output;
-
-      switch (toolName) {
-        case 'scan_mcp_config':
-          output = scanMcpConfig(args.config);
-          break;
-        case 'detect_tool_poisoning':
-          output = detectToolPoisoning(args.tools);
-          break;
-        case 'estimate_context_budget':
-          output = estimateContextBudget(args.tools, {
-            turns: args.turns,
-            model: args.model,
-            avgTurnTokens: args.avgTurnTokens
-          });
-          break;
-        case 'redact_agent_payload':
-          output = redactAgentPayload(args.text, args.customRegexList);
-          break;
-        case 'generate_security_badge_report':
-          output = generateSecurityBadgeReport(args);
-          break;
-        default:
-          return {
-            jsonrpc: '2.0',
-            id,
-            error: { code: -32601, message: `Unknown tool: ${toolName}` }
-          };
-      }
-
-      return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(output, null, 2) }],
-          structuredContent: output,
-          isError: false
-        }
-      };
-    }
-
-    return {
-      jsonrpc: '2.0',
-      id: id ?? null,
-      error: { code: -32601, message: `Method not found: ${method}` }
-    };
-  } catch (err) {
-    return {
-      jsonrpc: '2.0',
-      id: id ?? null,
-      error: { code: -32603, message: err?.message || 'Internal error' }
-    };
-  }
+async function main() {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
 }
 
-function startStdioServer() {
-  let buffer = '';
-  process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (chunk) => {
-    buffer += chunk;
-    let newlineIdx;
-    while ((newlineIdx = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, newlineIdx).trim();
-      buffer = buffer.slice(newlineIdx + 1);
-      if (!line || line.startsWith('Content-Length:')) continue;
-      try {
-        const parsed = JSON.parse(line);
-        const reply = handleRpcMessage(parsed);
-        if (reply) {
-          process.stdout.write(`${JSON.stringify(reply)}\n`);
-        }
-      } catch {
-        process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })}\n`);
-      }
-    }
-  });
-}
-
-if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, '/')}` || process.argv[1]?.endsWith('server.js')) {
-  startStdioServer();
-}
+main().catch((err) => {
+  console.error('MCP Shield Guard fatal error:', err);
+  process.exit(1);
+});

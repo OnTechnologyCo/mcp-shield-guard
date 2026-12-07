@@ -113,7 +113,13 @@ test('stdio MCP server responds to initialize, tools/list, and tools/call end-to
     });
     child.on('error', reject);
 
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n');
+    child.stdin.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test-client', version: '1.0.0' } }
+    }) + '\n');
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
     child.stdin.write(JSON.stringify({
       jsonrpc: '2.0',
@@ -125,6 +131,7 @@ test('stdio MCP server responds to initialize, tools/list, and tools/call end-to
 
   assert.equal(responses[0].result.serverInfo.name, 'mcp-shield-guard');
   assert.equal(responses[1].result.tools.length, 5);
-  assert.equal(responses[2].result.structuredContent.totalRedactions, 1);
-  assert.equal(responses[2].result.structuredContent.redactedText, 'My email is [REDACTED_EMAIL]');
+  const parsedTool = JSON.parse(responses[2].result.content[0].text);
+  assert.equal(parsedTool.totalRedactions, 1);
+  assert.equal(parsedTool.redactedText, 'My email is [REDACTED_EMAIL]');
 });
